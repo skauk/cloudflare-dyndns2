@@ -6,7 +6,7 @@ compatibility_date = "2026-12-01"
 [observability]
 enabled = true
 
-# Edit the usernames and the hostnames (FQDNs) each user may update.
+# Usernames that may call the API.
 # Every user needs a matching secret named SECRET_<UPPERCASE USERNAME>.
 [vars]
-USERS = [{"username" = "me", "hosts" = ["my.host.com", "theother.host.com"]}]
+USERS = [{"username" = "me"}]

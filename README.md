@@ -10,12 +10,12 @@ You need a Cloudflare account (free plan is fine) with a domain configured and t
 * **CF_DNS_API_TOKEN**: With _Zone_ / _DNS_ / _Edit_ permissions, scoped to the domain you want to update.
 
 ### Option 1: Deploy to Cloudflare button
-Click the button above. Cloudflare will clone the repo into your account, prompt for the three secrets below and deploy it. Afterwards, edit the `USERS` variable (usernames and allowed hosts/FQDNs) under the Worker's _Settings > Variables and Secrets_ (or in `wrangler.toml` of your cloned repo). Each user needs a secret named `SECRET_<UPPERCASE USERNAME>` (the default user `me` uses `SECRET_ME`).
+Click the button above. Cloudflare will clone the repo into your account, prompt for the three secrets below and deploy it. Afterwards, edit the `USERS` variable (the usernames) under the Worker's _Settings > Variables and Secrets_ (or in `wrangler.toml` of your cloned repo). Each user needs a secret named `SECRET_<UPPERCASE USERNAME>` (the default user `me` uses `SECRET_ME`).
 
 ### Option 2: Wrangler
 ```bash
 npm install
-# Edit the USERS variable in wrangler.toml to match your desired username(s) and allowed hosts/FQDNs
+# Edit the USERS variable in wrangler.toml to match your desired username(s)
 npx wrangler login
 # A password per username (from USERS variable in wrangler.toml)
 npx wrangler secret put SECRET_<uppercase username>

@@ -11,9 +11,10 @@ const FQDN_REGEX = /(?=^.{4,253}$)(^((?!-)[a-zA-Z0-9-]{0,62}[a-zA-Z0-9]\.)+[a-zA
 /**
  * Receives a HTTP request and replies with a response.
  * @param {Request} request
+ * @param {Object} env Worker bindings (vars and secrets)
  * @returns {Promise<Response>}
  */
-async function handleRequest(request) {
+async function handleRequest(request, env) {
   const url = new URL(request.url)
   const jsonResponse = url.searchParams.get('json')
 
@@ -42,7 +43,7 @@ async function handleRequest(request) {
   if (request.headers.has('Authorization')) {
     // Throws exception when authorization fails.
     const { user, pass } = basicAuthentication(request)
-    var allowedHosts = verifyCredentials(user, pass)
+    verifyCredentials(user, pass, env)
   } else {
     // Not authenticated.
     if (jsonResponse) {
@@ -96,16 +97,9 @@ async function handleRequest(request) {
       for (const hostname of hostnames.split(',')) {
         if (!FQDN_REGEX.test(hostname)) {
           txtMessages.push('notfqdn')
-          jsonMessages.push('Hostname is not a valid FQDN: ' + hostname)
+          jsonErrors.push('Hostname is not a valid FQDN: ' + hostname)
           continue
         }
-        if (!allowedHosts.includes(hostname)) {
-          console.log('Hostname not allowed: ' + hostname)
-          txtMessages.push('nohost')
-          jsonMessages.push('Hostname not allowed: ' + hostname)
-          continue
-        }
-
         const zoneName = zoneFromFQDN(hostname)
         console.log('Update for host ' + hostname + ' in zone ' + zoneName)
 
@@ -113,11 +107,12 @@ async function handleRequest(request) {
         if (typeof (zoneID) === 'undefined') {
           // Fetch the ID of the from CF API
           console.log("Fetching zone")
-          var { success, error, zoneID } = await getZoneID(zoneName)
+          var { success, error, zoneID } = await getZoneID(zoneName, env)
           if (!success) {
             console.log('Error fetching zoneID: ' + error)
-            // Return nohost of zone not found
+            // Return nohost if zone not found
             txtMessages.push('nohost')
+            jsonErrors.push('Error fetching zone for ' + hostname + ': ' + error)
             continue
           }
           knownZones[zoneName] = zoneID
@@ -125,11 +120,12 @@ async function handleRequest(request) {
         console.log('ZoneID: ' + zoneID)
 
         // Fetch existing records from CF API
-        var { success, error, records } = await getRecords(zoneID, hostname)
+        var { success, error, records } = await getRecords(zoneID, hostname, env)
         if (!success) {
           console.log('Error fetching records: ' + error)
           // Return internal error on cfAPI error
           txtMessages.push('911')
+          jsonErrors.push('Error fetching records for ' + hostname + ': ' + error)
           continue
         }
 
@@ -154,7 +150,7 @@ async function handleRequest(request) {
             console.log(record.type + ' record ' + record.name + ' is up to date since ' + record.modified_on)
             jsonMessages.push(record.type + ' record ' + record.name + ' is up to date since ' + record.modified_on)
           } else {
-            var { success, error } = await patchRecord(record, zoneID, newIP)
+            var { success, error } = await patchRecord(record, zoneID, newIP, env)
             if (success) {
               good = true
               console.log(record.type + ' record ' + record.name + ' updated with: ' + newIP)
@@ -181,9 +177,10 @@ async function handleRequest(request) {
         } else if (nochg) {
           txtMessages.push('nochg ' + newIPs['ipList'])
         } else {
-          // This should never be reached
-          txtMessages.push('911 ' + newIPs['ipList'])
-          jsonErrors.push('911 ' + newIPs['ipList'])
+          // No A/AAAA record matching the provided IP type(s) exists for this host.
+          // Records are never created, so this is an error.
+          txtMessages.push('nohost')
+          jsonErrors.push('No A/AAAA record found for ' + hostname + ' matching the provided IP(s): ' + newIPs['ipList'])
         }
       }
 
@@ -221,9 +218,10 @@ async function handleRequest(request) {
  * @param {Object} record
  * @param {string} zoneID
  * @param {string} newIP
+ * @param {Object} env
  * @returns {{success: boolean, error: string}}
  */
-async function patchRecord(record, zoneID, newIP) {
+async function patchRecord(record, zoneID, newIP, env) {
   console.log('Updating ' + record.type + ' record ' + record.name + ' with: ' + newIP)
   const init = {
     method: 'PATCH',
@@ -231,7 +229,7 @@ async function patchRecord(record, zoneID, newIP) {
       content: newIP,
     }),
   }
-  const result = await cfAPI('zones/' + zoneID + '/dns_records/' + record.id, CF_DNS_API_TOKEN, init)
+  const result = await cfAPI('zones/' + zoneID + '/dns_records/' + record.id, env.CF_DNS_API_TOKEN, init)
   if (!result.success) {
     return {
       success: result.success,
@@ -247,10 +245,11 @@ async function patchRecord(record, zoneID, newIP) {
  * Get all records with a given name
  * @param {string} zoneID
  * @param {string} recordName
+ * @param {Object} env
  * @returns {{success: boolean, error: string, records: Array}}
  */
-async function getRecords(zoneID, recordName) {
-  const results = await cfAPI('zones/' + zoneID + '/dns_records?name=' + recordName, CF_DNS_API_TOKEN)
+async function getRecords(zoneID, recordName, env) {
+  const results = await cfAPI('zones/' + zoneID + '/dns_records?name=' + recordName, env.CF_DNS_API_TOKEN)
   if (!results.success) {
     return {
       success: results.success,
@@ -267,10 +266,11 @@ async function getRecords(zoneID, recordName) {
 /**
  * Get the ID of a given zone
  * @param {string} zoneName
+ * @param {Object} env
  * @returns {{success: boolean, error: string, zoneID: string}}
  */
-async function getZoneID(zoneName) {
-  const results = await cfAPI('zones?name=' + zoneName, CF_ZONE_API_TOKEN)
+async function getZoneID(zoneName, env) {
+  const results = await cfAPI('zones?name=' + zoneName, env.CF_ZONE_API_TOKEN)
   if (!results.success) {
     return {
       success: results.success,
@@ -379,20 +379,19 @@ function parseNewIPs(url, headers) {
   }
 }
 /**
- * Returns the valid hostnames for a given user.
+ * Verifies the credentials of a user against the USERS variable and SECRET_<USERNAME> secrets.
  * Throws exception on verification failure.
  * @param {string} user
  * @param {string} pass
+ * @param {Object} env
  * @throws {UnauthorizedException}
- * @returns {Array<string>}
  */
-function verifyCredentials(user, pass) {
-  for (const u of USERS) {
+function verifyCredentials(user, pass, env) {
+  for (const u of env.USERS) {
     const username = u.username;
-    const hosts = u.hosts;
     if (username === user) {
       // User found, check password
-      let password = self[`SECRET_${username.toUpperCase()}`];
+      let password = env[`SECRET_${username.toUpperCase()}`];
       // Reject empty or undefined passwords
       if (!password || password === "") {
         console.log(`User: ${username} has no or empty password configured`);
@@ -402,9 +401,9 @@ function verifyCredentials(user, pass) {
         throw new UnauthorizedException('Invalid username/password.')
       }
       if (password === pass) {
-        // User and password are valid, return valid hostnames configured for this user
-        console.log(`User: ${username} authenticated for: ${hosts}`);
-        return hosts;
+        // User and password are valid
+        console.log(`User: ${username} authenticated`);
+        return;
       }
       throw new UnauthorizedException('Unknown authentication error.')
     }
@@ -468,27 +467,26 @@ function InternalServerErrorException(reason) {
   this.reason = { success: false, errors: reason, messages: [] }
 }
 
-addEventListener('fetch', event => {
-  event.respondWith(
-    handleRequest(event.request).catch(err => {
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await handleRequest(request, env)
+    } catch (err) {
       console.log('handleRequest failed:', err.reason)
-      if (err.reason) {
-        var json = JSON.stringify({ success: false, errors: [err.reason], messages: [] })
-      } else {
-        var json = JSON.stringify({ success: false, errors: ['Unknown Error'], messages: [] })
-      }
-
+      const json = JSON.stringify({
+        success: false,
+        errors: [err.reason || 'Unknown Error'],
+        messages: [],
+      })
       return new Response(json, {
         status: err.status || 500,
-        statusText: err.statusText || null,
+        statusText: err.statusText || undefined,
         headers: {
           'Content-Type': 'application/json;charset=UTF-8',
           // Disables caching by default.
           'Cache-Control': 'no-store',
-          // Returns the "Content-Length" header for HTTP HEAD requests.
-          'Content-Length': json.length.toString(),
-        }
+        },
       })
-    })
-  )
-})
+    }
+  },
+}
