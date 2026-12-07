@@ -1,7 +1,12 @@
 name = "cloudflare-dyndns2"
 main = "index.js"
+preview_urls = false
 workers_dev = true
 compatibility_date = "2026-12-01"
 
 [observability]
 enabled = true
+
+# Username your dyndns2 client logs in with. The password is the PASSWORD secret.
+[vars]
+USERNAME = "me"
