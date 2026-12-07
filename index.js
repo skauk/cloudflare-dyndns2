@@ -1,33 +1,59 @@
 /**
  * cloudflare-dyndns2
  */
+import { env } from 'cloudflare:workers'
+import { isIP } from 'node:net'
 
 const CF_API_BASEURL = 'https://api.cloudflare.com/client/v4/'
-const ZONE_NOT_FOUND = 'Zone not found.'
+// Maximum number of hostnames per request, as defined by dyndns2
+const MAX_HOSTNAMES = 20
 
-const IPV4_REGEX = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}$/;
-const IPV6_REGEX = /^(?:(?:[a-fA-F\d]{1,4}:){7}(?:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){6}(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){5}(?::(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,2}|:)|(?:[a-fA-F\d]{1,4}:){4}(?:(?::[a-fA-F\d]{1,4}){0,1}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,3}|:)|(?:[a-fA-F\d]{1,4}:){3}(?:(?::[a-fA-F\d]{1,4}){0,2}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,4}|:)|(?:[a-fA-F\d]{1,4}:){2}(?:(?::[a-fA-F\d]{1,4}){0,3}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,5}|:)|(?:[a-fA-F\d]{1,4}:){1}(?:(?::[a-fA-F\d]{1,4}){0,4}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,6}|:)|(?::(?:(?::[a-fA-F\d]{1,4}){0,5}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,7}|:)))(?:%[0-9a-zA-Z]{1,})?$/;
 const FQDN_REGEX = /(?=^.{4,253}$)(^((?!-)[a-zA-Z0-9-]{0,62}[a-zA-Z0-9]\.)+[a-zA-Z]{2,63}$)/;
+
+/**
+ * Response that is never cached by default. Non-string bodies are serialized as JSON.
+ * Entries in headers override the default headers (case-insensitive).
+ * @param {string|Object} body
+ * @param {number} [status]
+ * @param {Object|Headers} [headers]
+ * @param {string} [contentType]
+ * @returns {Response}
+ */
+function respond(body, status = 200, headers = {}, contentType = 'text/plain') {
+  const merged = new Headers({ 'Content-Type': contentType + ';charset=UTF-8', 'Cache-Control': 'no-store' })
+  new Headers(headers).forEach((value, name) => merged.set(name, value))
+  return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: merged })
+}
+
+/**
+ * Error that is turned into a JSON error response by the fetch handler.
+ */
+class HttpError extends Error {
+  /**
+   * @param {number} status
+   * @param {string} statusText
+   * @param {string} reason
+   */
+  constructor(status, statusText, reason) {
+    super(reason)
+    this.status = status
+    this.statusText = statusText
+    this.reason = { success: false, errors: reason, messages: [] }
+  }
+}
 
 /**
  * Receives a HTTP request and replies with a response.
  * @param {Request} request
- * @param {Object} env Worker bindings (vars and secrets)
  * @returns {Promise<Response>}
  */
-async function handleRequest(request, env) {
+async function handleRequest(request) {
   const url = new URL(request.url)
   const jsonResponse = url.searchParams.get('json')
 
   // Only GET requests are supported
   if (request.method !== 'GET') {
-    return new Response('badrequest', {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/plain;charset=UTF-8',
-        'Cache-Control': 'no-store',
-      }
-    })
+    return respond('badrequest')
   }
 
   if (url.pathname === '/') {
@@ -37,359 +63,224 @@ async function handleRequest(request, env) {
   // In the case of a "Basic" authentication, the exchange
   // MUST happen over an HTTPS (TLS) connection to be secure.
   if ('https:' !== url.protocol || 'https' !== request.headers.get('x-forwarded-proto')) {
-    throw new BadRequestException('Please use a HTTPS connection.')
+    throw new HttpError(400, 'Bad Request', 'Please use a HTTPS connection.')
   }
 
   // The "Authorization" header is sent when authenticated.
-  if (request.headers.has('Authorization')) {
-    // Throws exception when authorization fails.
-    const { user, pass } = basicAuthentication(request)
-    await verifyCredentials(user, pass, env)
-  } else {
-    // Not authenticated.
-    if (jsonResponse) {
-      return new Response(JSON.stringify({ success: false, errors: ['Authentication required',], messages: [] }), {
-        status: 401,
-        headers: {
-          // Prompts the user for credentials.
-          'WWW-Authenticate': 'Basic realm="cloudflare-dyndns2", charset="UTF-8"',
-          'Content-Type': 'application/json;charset=UTF-8',
-          'Cache-Control': 'no-store',
-        }
-      })
-    } else {
-      return new Response('badauth', {
-        status: 401,
-        headers: {
-          // Prompts the user for credentials.
-          'WWW-Authenticate': 'Basic realm="cloudflare-dyndns2", charset="UTF-8"',
-          'Content-Type': 'text/plain;charset=UTF-8',
-          'Cache-Control': 'no-store',
-        }
-      })
-    }
+  if (!request.headers.has('Authorization')) {
+    // Prompts the user for credentials.
+    const headers = { 'WWW-Authenticate': 'Basic realm="cloudflare-dyndns2", charset="UTF-8"' }
+    return jsonResponse
+      ? respond({ success: false, errors: ['Authentication required'], messages: [] }, 401, headers, 'application/json')
+      : respond('badauth', 401, headers)
   }
-  switch (url.pathname) {
-    case '/nic/update':
-    // This is the legacy API, requires myip and hostname as well.
-    case '/v3/update':
-      const hostnames = url.searchParams.get('hostname')
-      if (hostnames === null) {
-        return new Response('notfqdn', {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/plain;charset=UTF-8',
-            'Cache-Control': 'no-store',
-          }
-        })
-      }
+  // Throws exception when authorization fails.
+  const { user, pass } = basicAuthentication(request)
+  await verifyCredentials(user, pass)
 
-      const newIPs = parseNewIPs(url, request.headers)
-      console.log('New IPv4: ' + newIPs['A'])
-      console.log('New IPv6: ' + newIPs['AAAA'])
-
-      // zoneID's will be cached here (by zone name) to speed up updates for multiple records in the same zone
-      let knownZones = {}
-      // Speaking messages with some additional context, returned when json param is set
-      let jsonMessages = []
-      let jsonErrors = []
-      // dyndns2 compatible text messages (https://help.dyn.com/remote-access-api/return-codes/)
-      let txtMessages = []
-      for (const hostname of hostnames.split(',')) {
-        if (!FQDN_REGEX.test(hostname)) {
-          txtMessages.push('notfqdn')
-          jsonErrors.push('Hostname is not a valid FQDN: ' + hostname)
-          continue
-        }
-        // Find the zone this host belongs to (the zone is not necessarily the last two labels, e.g. example.co.uk)
-        var { success, error, zoneID } = await findZoneID(hostname, knownZones, env)
-        if (!success) {
-          console.log('Error fetching zoneID: ' + error)
-          // Return nohost if zone not found
-          txtMessages.push('nohost')
-          jsonErrors.push('Error fetching zone for ' + hostname + ': ' + error)
-          continue
-        }
-        console.log('ZoneID: ' + zoneID)
-
-        // Fetch existing records from CF API
-        var { success, error, records } = await getRecords(zoneID, hostname, env)
-        if (!success) {
-          console.log('Error fetching records: ' + error)
-          // Return internal error on cfAPI error
-          txtMessages.push('911')
-          jsonErrors.push('Error fetching records for ' + hostname + ': ' + error)
-          continue
-        }
-
-        let good = false
-        let nochg = false
-        let dnserr = false
-        for (const record of records) {
-          // Check if the record is of type A or AAAA
-          if (record.type !== 'A' && record.type !== 'AAAA') {
-            console.log('Skipping record ' + record.name + ' of type ' + record.type)
-            continue
-          }
-          console.log(record.type + ' record "' + record.name + '" ID: ' + record.id)
-          const newIP = newIPs[record.type]
-          if (newIP === null) {
-            // No new IP for this record type, skip it
-            console.log('No new IP for ' + record.type + ' record ' + record.name)
-            continue
-          }
-          if (record.content == newIP) {
-            nochg = true
-            console.log(record.type + ' record ' + record.name + ' is up to date since ' + record.modified_on)
-            jsonMessages.push(record.type + ' record ' + record.name + ' is up to date since ' + record.modified_on)
-          } else {
-            var { success, error } = await patchRecord(record, zoneID, newIP, env)
-            if (success) {
-              good = true
-              console.log(record.type + ' record ' + record.name + ' updated with: ' + newIP)
-              jsonMessages.push(record.type + ' record ' + record.name + ' updated with: ' + newIP)
-            } else {
-              dnserr = true
-              console.log('Error updating ' + record.type + ' ' + record.name + ': ' + error)
-              jsonErrors.push('Error updating ' + record.type + ' ' + record.name + ': ' + error)
-            }
-
-          }
-        }
-        // https://help.dyn.com/return-codes/
-        // Return only one line per host (in order of appearance in hostname parameter) in format:
-        // <status> <list of IPs>
-        // IPs separated by comma (in order of appearance in myip parameter).
-        // If at least one record of a host was updates, return status "good".
-        // If we just encounter noops for a host, return status "nochg".
-        // If at least one error was encountered, return status "dnserr".
-        if (dnserr) {
-          txtMessages.push('dnserr ' + newIPs['ipList'])
-        } else if (good) {
-          txtMessages.push('good ' + newIPs['ipList'])
-        } else if (nochg) {
-          txtMessages.push('nochg ' + newIPs['ipList'])
-        } else {
-          // No A/AAAA record matching the provided IP type(s) exists for this host.
-          // Records are never created, so this is an error.
-          txtMessages.push('nohost')
-          jsonErrors.push('No A/AAAA record found for ' + hostname + ' matching the provided IP(s): ' + newIPs['ipList'])
-        }
-      }
-
-      if (jsonResponse) {
-        let success = jsonErrors.length === 0
-        return new Response(JSON.stringify({ success: success, errors: jsonErrors, messages: jsonMessages }), {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json;charset=UTF-8',
-            'Cache-Control': 'no-store',
-          }
-        })
-      } else {
-        return new Response(txtMessages.join('\n'), {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/plain;charset=UTF-8',
-            'Cache-Control': 'no-store',
-          }
-        })
-      }
-
-    default:
-      return new Response(JSON.stringify({ success: false, errors: ['No route for that URI',], messages: [] }), {
-        status: 400,
-        headers: {
-          'Content-Type': 'application/json;charset=UTF-8',
-          'Cache-Control': 'no-store',
-        }
-      })
+  // Any path is an update request. Clients use /nic/update (legacy) or /v3/update.
+  const hostnames = url.searchParams.get('hostname')
+  if (hostnames === null) {
+    return respond('notfqdn')
   }
+
+  const hostList = hostnames.split(',')
+  if (hostList.length > MAX_HOSTNAMES) {
+    return jsonResponse
+      ? respond({ success: false, errors: ['Too many hostnames (max ' + MAX_HOSTNAMES + ')'], messages: [] }, 200, {}, 'application/json')
+      : respond('numhost')
+  }
+
+  const newIPs = parseNewIPs(url, request.headers)
+  console.log('New IPv4: ' + newIPs.A + ', New IPv6: ' + newIPs.AAAA)
+
+  // Zone lookups are cached here (by zone name) to speed up updates for multiple records in the same zone
+  const zoneCache = {}
+  // Hosts are updated in parallel, results stay in order of appearance in the hostname parameter
+  const results = await Promise.all(
+    hostList.map(hostname => updateHost(hostname, newIPs, zoneCache))
+  )
+
+  if (jsonResponse) {
+    // Speaking messages with some additional context
+    const errors = results.flatMap(r => r.errors)
+    return respond({ success: errors.length === 0, errors, messages: results.flatMap(r => r.messages) }, 200, {}, 'application/json')
+  }
+  // dyndns2 compatible text messages (https://help.dyn.com/remote-access-api/return-codes/)
+  return respond(results.map(r => r.status).join('\n'))
 }
+
 /**
- * Patch a record with a new IP
- * @param {Object} record
- * @param {string} zoneID
- * @param {string} newIP
- * @param {Object} env
- * @returns {{success: boolean, error: string}}
+ * Update the A/AAAA records of one host.
+ *
+ * Returns one dyndns2 status per host (https://help.dyn.com/return-codes/), in format:
+ * <status> <list of IPs>
+ * IPs separated by comma (in order of appearance in myip parameter).
+ * If at least one error was encountered, the status is "dnserr".
+ * Else, if at least one record of a host was updated, the status is "good".
+ * If we just encounter noops for a host, the status is "nochg".
+ * @param {string} hostname
+ * @param {{A: ?string, AAAA: ?string, ipList: string}} newIPs
+ * @param {Object<string, Promise<string>>} zoneCache
+ * @returns {Promise<{status: string, messages: string[], errors: string[]}>}
  */
-async function patchRecord(record, zoneID, newIP, env) {
-  console.log('Updating ' + record.type + ' record ' + record.name + ' with: ' + newIP)
-  const init = {
-    method: 'PATCH',
-    body: JSON.stringify({
-      content: newIP,
-    }),
+async function updateHost(hostname, newIPs, zoneCache) {
+  if (!FQDN_REGEX.test(hostname)) {
+    return { status: 'notfqdn', messages: [], errors: ['Hostname is not a valid FQDN: ' + hostname] }
   }
-  const result = await cfAPI('zones/' + zoneID + '/dns_records/' + record.id, env.CF_API_TOKEN, init)
-  if (!result.success) {
-    return {
-      success: result.success,
-      error: JSON.stringify(result.errors),
-    }
-  }
-  return {
-    success: result.success,
-    error: '',
-  }
-}
-/**
- * Get all records with a given name
- * @param {string} zoneID
- * @param {string} recordName
- * @param {Object} env
- * @returns {{success: boolean, error: string, records: Array}}
- */
-async function getRecords(zoneID, recordName, env) {
-  const results = await cfAPI('zones/' + zoneID + '/dns_records?' + new URLSearchParams({ name: recordName }), env.CF_API_TOKEN)
-  if (!results.success) {
-    return {
-      success: results.success,
-      error: JSON.stringify(results.errors),
-      records: null,
-    }
-  }
-  return {
-    success: results.success,
-    error: '',
-    records: results.result,
-  }
-}
-/**
- * Get the ID of a given zone
- * @param {string} zoneName
- * @param {Object} env
- * @returns {{success: boolean, error: string, zoneID: string}}
- */
-async function getZoneID(zoneName, env) {
-  const results = await cfAPI('zones?' + new URLSearchParams({ name: zoneName }), env.CF_API_TOKEN)
-  if (!results.success) {
-    return {
-      success: results.success,
-      error: JSON.stringify(results.errors),
-      zoneID: '',
-    }
-  }
-  if ((results.result).length == 0) {
-    return {
-      success: false,
-      error: ZONE_NOT_FOUND,
-      zoneID: '',
-    }
-  }
-  // Just return the ID of the first zone found
-  return {
-    success: results.success,
-    error: '',
-    zoneID: results.result[0].id,
-  }
-}
-/**
- * Call the Cloudflare API
- * @param {string} url
- * @param {string} apiKey
- * @param {Object} init
- * @returns Object
- */
-async function cfAPI(url, apiKey, init = {}) {
-  const _url = CF_API_BASEURL + url
-  init["headers"] = {
-    'content-type': 'application/json;charset=UTF-8',
-    'authorization': 'Bearer ' + apiKey,
-  }
+  console.log('Update for host ' + hostname)
+
+  let zoneID
   try {
-    const response = await fetch(_url, init)
-    return await response.json()
-  } catch (exception) {
+    zoneID = await findZoneID(hostname, zoneCache)
+  } catch (err) {
+    console.log('Error fetching zoneID: ' + err.message)
+    // Return nohost if zone not found
+    return { status: 'nohost', messages: [], errors: ['Error fetching zone for ' + hostname + ': ' + err.message] }
+  }
+
+  // Fetch the existing records of the types we have a new IP for
+  let records
+  try {
+    const types = ['A', 'AAAA'].filter(type => newIPs[type] !== null)
+    const lists = await Promise.all(
+      types.map(type => cf('zones/' + zoneID + '/dns_records', { query: { name: hostname, type } }))
+    )
+    records = lists.flat()
+  } catch (err) {
+    console.log('Error fetching records: ' + err.message)
+    // Return internal error on cfAPI error
+    return { status: '911', messages: [], errors: ['Error fetching records for ' + hostname + ': ' + err.message] }
+  }
+
+  if (records.length === 0) {
+    // No A/AAAA record matching the provided IP type(s) exists for this host.
+    // Records are never created, so this is an error.
     return {
-      result: null,
-      success: false,
-      errors: [exception.toString(),],
+      status: 'nohost',
       messages: [],
+      errors: ['No A/AAAA record found for ' + hostname + ' matching the provided IP(s): ' + newIPs.ipList],
     }
   }
+
+  // Update all records in parallel, but report in record order
+  const outcomes = await Promise.all(records.map(async record => {
+    const label = record.type + ' record ' + record.name
+    const newIP = newIPs[record.type]
+    if (record.content === newIP) {
+      return { nochg: true, message: label + ' is up to date since ' + record.modified_on }
+    }
+    try {
+      await cf('zones/' + zoneID + '/dns_records/' + record.id, {
+        method: 'PATCH',
+        body: { content: newIP },
+      })
+      return { good: true, message: label + ' updated with: ' + newIP }
+    } catch (err) {
+      console.log('Error updating ' + label + ': ' + err.message)
+      return { error: 'Error updating ' + record.type + ' ' + record.name + ': ' + err.message }
+    }
+  }))
+
+  const messages = outcomes.filter(o => o.message).map(o => o.message)
+  const errors = outcomes.filter(o => o.error).map(o => o.error)
+  const status = errors.length > 0 ? 'dnserr'
+    : outcomes.some(o => o.good) ? 'good'
+    : outcomes.some(o => o.nochg) ? 'nochg'
+    : '911'
+  return { status: status + ' ' + newIPs.ipList, messages, errors }
 }
+
+/**
+ * Call the Cloudflare API and return its result.
+ * @param {string} uri Path below the API base URL, e.g. 'zones'
+ * @param {Object} [options]
+ * @param {Object} [options.query] Query parameters
+ * @param {string} [options.method] HTTP method (default GET)
+ * @param {Object} [options.body] Request body, sent as JSON
+ * @returns {Promise<any>}
+ * @throws {Error} with the API errors (JSON) as message
+ */
+async function cf(uri, { query, method, body } = {}) {
+  const path = CF_API_BASEURL + uri + (query ? '?' + new URLSearchParams(query) : '')
+  let result
+  try {
+    const response = await fetch(path, {
+      method,
+      body: body && JSON.stringify(body),
+      headers: {
+        'content-type': 'application/json;charset=UTF-8',
+        'authorization': 'Bearer ' + env.CF_API_TOKEN,
+      },
+    })
+    result = await response.json()
+  } catch (exception) {
+    throw new Error(JSON.stringify([exception.toString()]))
+  }
+  if (!result.success) {
+    throw new Error(JSON.stringify(result.errors))
+  }
+  return result.result
+}
+
 /**
  * Find the ID of the zone a hostname belongs to.
- * Tries the hostname itself and then each parent domain (longest first, at least two labels),
- * so zones like example.co.uk work. Found zones are cached in knownZones.
+ * The first label is the record and the rest is the zone (ddns.example.co.uk -> example.co.uk).
+ * Lookups are cached (as promises) in zoneCache.
  * @param {string} hostname
- * @param {Object<string, string>} knownZones
- * @param {Object} env
- * @returns {Promise<{success: boolean, error: string, zoneID: string}>}
+ * @param {Object<string, Promise<string>>} zoneCache
+ * @returns {Promise<string>}
+ * @throws {Error} when the zone does not exist or the API call fails
  */
-async function findZoneID(hostname, knownZones, env) {
-  const labels = hostname.split('.')
-  for (let i = 0; i <= labels.length - 2; i++) {
-    const zoneName = labels.slice(i).join('.')
-    if (typeof knownZones[zoneName] !== 'undefined') {
-      return { success: true, error: '', zoneID: knownZones[zoneName] }
+function findZoneID(hostname, zoneCache) {
+  const zoneName = hostname.substring(hostname.indexOf('.') + 1)
+  zoneCache[zoneName] ??= cf('zones', { query: { name: zoneName } }).then(zones => {
+    if (zones.length === 0) {
+      throw new Error('Zone not found.')
     }
-    console.log('Fetching zone ' + zoneName)
-    const { success, error, zoneID } = await getZoneID(zoneName, env)
-    if (success) {
-      knownZones[zoneName] = zoneID
-      return { success, error, zoneID }
-    }
-    // Stop on API errors, only keep going when the zone simply does not exist
-    if (error !== ZONE_NOT_FOUND) {
-      return { success, error, zoneID }
-    }
-  }
-  return { success: false, error: ZONE_NOT_FOUND, zoneID: '' }
+    // Just use the first zone found
+    return zones[0].id
+  })
+  return zoneCache[zoneName]
 }
+
 /**
  * Parse the desired new IPv4 and/or IPv6 IP.
  * ipList is returned to keep track of the order of usable IPs for the dyndns2 response
  * @param {URL} url
  * @param {Headers} headers
- * @returns {{ A: string, AAAA: string, ipList: string }}
- * @throws {InternalServerErrorException}
+ * @returns {{ A: ?string, AAAA: ?string, ipList: string }}
+ * @throws {HttpError}
  */
 function parseNewIPs(url, headers) {
-  let ipList = []
-  let newIPv4 = null
-  let newIPv6 = null
-  const myip = url.searchParams.get('myip')
-  if (myip !== null) {
-    // myip might contain multiple IPv4/IPv6 IPs, separated by comma.
-    // The specs are not clear about what happens when multiple IPs of the same type
-    // are provided. We just use first of each type.
-    // FIXME: Should support multiple A/AAAA records
-    myip.split(',').forEach(function (ip) {
-      if (ip.length == 0) { return };
-      if (newIPv4 === null && IPV4_REGEX.test(ip)) {
-        newIPv4 = ip
-        ipList.push(ip)
-      } else if (newIPv6 === null && IPV6_REGEX.test(ip)) {
-        newIPv6 = ip
-        ipList.push(ip)
-      }
-    })
+  const newIPs = { A: null, AAAA: null }
+  const ipList = []
+  const add = ip => {
+    const type = { 4: 'A', 6: 'AAAA' }[isIP(ip)]
+    if (type && newIPs[type] === null) {
+      newIPs[type] = ip
+      ipList.push(ip)
+    }
   }
-  if (newIPv6 === null && newIPv4 === null) {
+
+  // myip might contain an IPv4 and an IPv6 IP, separated by comma
+  // (https://help.dyn.com/perform-update.html). The spec does not cover multiple IPs of the
+  // same type (updating a round robin is not allowed), so only the first IP of each type is used.
+  for (const ip of (url.searchParams.get('myip') ?? '').split(',')) {
+    add(ip)
+  }
+  if (ipList.length === 0) {
     // The myip parameter did not provide a usable IP.
     // Try to determine a IP from the Cloudflare header (which might be v4 or v6).
     console.log('Got no valid IP from myip, trying header')
-    const cfConnectingIP = headers.get('CF-Connecting-IP')
-    if (IPV4_REGEX.test(cfConnectingIP)) {
-      newIPv4 = cfConnectingIP
-      ipList.push(cfConnectingIP)
-    } else if (IPV6_REGEX.test(cfConnectingIP)) {
-      newIPv6 = cfConnectingIP
-      ipList.push(cfConnectingIP)
-    }
+    add(headers.get('CF-Connecting-IP') ?? '')
   }
-  if (newIPv6 === null && newIPv4 === null) {
-    throw new InternalServerErrorException('Unable to get IP from parameter "myip" or CF-Connecting-IP header.')
+  if (ipList.length === 0) {
+    throw new HttpError(500, 'Internal Server Error', 'Unable to get IP from parameter "myip" or CF-Connecting-IP header.')
   }
-  return {
-    A: newIPv4,
-    AAAA: newIPv6,
-    ipList: ipList.join(','),
-  }
+  return { ...newIPs, ipList: ipList.join(',') }
 }
+
 /**
  * Constant-time string comparison (both values are hashed first so the length does not leak).
  * @param {string} a
@@ -410,28 +301,28 @@ async function safeEqual(a, b) {
  * Throws exception on verification failure.
  * @param {string} user
  * @param {string} pass
- * @param {Object} env
- * @throws {UnauthorizedException}
+ * @throws {HttpError}
  */
-async function verifyCredentials(user, pass, env) {
+async function verifyCredentials(user, pass) {
   // Reject unconfigured or empty credentials
   if (!env.USERNAME || !env.PASSWORD) {
     console.log('USERNAME or PASSWORD is not configured')
-    throw new UnauthorizedException('Invalid username/password.')
+    throw new HttpError(401, 'Unauthorized', 'Invalid username/password.')
   }
   // Always compare both values so timing does not reveal which one was wrong
   const userOK = await safeEqual(user, env.USERNAME)
   const passOK = await safeEqual(pass, env.PASSWORD)
   if (!userOK || !passOK) {
     console.log(`User: ${user} failed authentication`)
-    throw new UnauthorizedException('Invalid username/password.')
+    throw new HttpError(401, 'Unauthorized', 'Invalid username/password.')
   }
   console.log(`User: ${user} authenticated`)
 }
+
 /**
  * Parse HTTP Basic Authorization value.
  * @param {Request} request
- * @throws {BadRequestException}
+ * @throws {HttpError}
  * @returns {{ user: string, pass: string }}
  */
 function basicAuthentication(request) {
@@ -441,7 +332,7 @@ function basicAuthentication(request) {
 
   // The Authorization header must start with "Basic", followed by a space.
   if (!encoded || scheme !== 'Basic') {
-    throw new BadRequestException('Malformed authorization header.')
+    throw new HttpError(400, 'Bad Request', 'Malformed authorization header.')
   }
 
   // Decodes the base64 value and performs unicode normalization.
@@ -457,7 +348,7 @@ function basicAuthentication(request) {
   // The user & password are split by the first colon and MUST NOT contain control characters.
   // @see https://tools.ietf.org/html/rfc5234#appendix-B.1 (=> "CTL = %x00-1F / %x7F")
   if (index === -1 || /[\0-\x1F\x7F]/.test(decoded)) {
-    throw new BadRequestException('Invalid authorization value.')
+    throw new HttpError(400, 'Bad Request', 'Invalid authorization value.')
   }
 
   return {
@@ -466,44 +357,19 @@ function basicAuthentication(request) {
   }
 }
 
-function UnauthorizedException(reason) {
-  this.status = 401
-  this.statusText = 'Unauthorized'
-  this.reason = { success: false, errors: reason, messages: [] }
-}
-
-function BadRequestException(reason) {
-  this.status = 400
-  this.statusText = 'Bad Request'
-  this.reason = { success: false, errors: reason, messages: [] }
-}
-
-function InternalServerErrorException(reason) {
-  this.status = 500
-  this.statusText = 'Internal Server Error'
-  this.reason = { success: false, errors: reason, messages: [] }
-}
-
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request) {
     try {
-      return await handleRequest(request, env)
+      return await handleRequest(request)
     } catch (err) {
       console.log('handleRequest failed:', err.reason)
-      const json = JSON.stringify({
-        success: false,
-        errors: [err.reason || 'Unknown Error'],
-        messages: [],
-      })
-      return new Response(json, {
-        status: err.status || 500,
-        statusText: err.statusText || undefined,
-        headers: {
-          'Content-Type': 'application/json;charset=UTF-8',
-          // Disables caching by default.
-          'Cache-Control': 'no-store',
-        },
-      })
+      // Same shape as before: the reason object is wrapped in the errors array
+      return respond(
+        { success: false, errors: [err.reason || 'Unknown Error'], messages: [] },
+        err.status || 500,
+        {},
+        'application/json',
+      )
     }
   },
 }

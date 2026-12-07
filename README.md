@@ -28,10 +28,12 @@ You now need to create the A/AAAA records you want to update with your desired s
 
 ## Client configuration
 
-There are two routes that currently do the same thing, `/nic/update` and `/v3/update`. For details, please see: https://help.dyn.com/remote-access-api/perform-update
+Any path (except `/`, which redirects to this repository) is treated as an update request. Dyndns2 clients use `/nic/update` or `/v3/update`, both are documented below. For details, please see: https://help.dyn.com/remote-access-api/perform-update
+
+The first label of a hostname is the record and the rest is the zone, e.g. `ddns.example.co.uk` is the record `ddns` in the zone `example.co.uk`. Records at the apex of a zone (`example.co.uk` itself) can therefore not be updated.
 
 Currently, only the parameters `hostname` and `myip` are supported (in addition to a `json` parameter that makes the API return JSON instead of dyndns2 compatible responses).
-Multiple hostnames, as well as IPv4 and IPv6 are supported (separated by comma). If multiple IPs of the same type are provided, only the first one is used.
+Multiple hostnames, as well as IPv4 and IPv6 are supported (separated by comma). If multiple IPs of the same type are provided, only the first one is used (as in the dyndns2 spec, round robins are not supported). Up to 20 hostnames can be updated per request, more are answered with `numhost`.
 
 Update URLs:
 * `https://<worker-fqdn>/v3/update?hostname=<your-fqdn1>,<your-fqdn2>&myip=<ipv4>,<ipv6>`
