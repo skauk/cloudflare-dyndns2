@@ -24,7 +24,7 @@ npm run deploy
 ```
 For local development, copy `.dev.vars.example` to `.dev.vars`, fill it in and run `npm run dev`.
 
-You now need to create the A/AAAA records you want to update with your desired settings via the Cloudflare UI (or API). cloudflare-dyndns2 will only update existing records and won't create new ones.
+cloudflare-dyndns2 updates existing A/AAAA records and creates them when they are missing (automatic TTL, not proxied). Adjust the TTL or proxy setting of a record afterwards in the Cloudflare UI, updates only change its IP (and its comment). Every record that is created or changed gets the comment `Updated by cloudflare-dyndns2 at <UTC time>`, replacing any existing comment. Records that are already up to date are left untouched.
 
 ## Client configuration
 

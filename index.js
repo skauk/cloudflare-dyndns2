@@ -11,6 +11,14 @@ const MAX_HOSTNAMES = 20
 const FQDN_REGEX = /(?=^.{4,253}$)(^((?!-)[a-zA-Z0-9-]{0,62}[a-zA-Z0-9]\.)+[a-zA-Z]{2,63}$)/;
 
 /**
+ * Comment stored on records changed by this Worker (limited to 100 characters on the Free plan).
+ * @returns {string}
+ */
+function recordComment() {
+  return 'Updated by cloudflare-dyndns2 at ' + new Date().toISOString().slice(0, 19) + 'Z'
+}
+
+/**
  * Response that is never cached by default. Non-string bodies are serialized as JSON.
  * Entries in headers override the default headers (case-insensitive).
  * @param {string|Object} body
@@ -111,7 +119,7 @@ async function handleRequest(request) {
 }
 
 /**
- * Update the A/AAAA records of one host.
+ * Update the A/AAAA records of one host, missing records are created.
  *
  * Returns one dyndns2 status per host (https://help.dyn.com/return-codes/), in format:
  * <status> <list of IPs>
@@ -140,46 +148,50 @@ async function updateHost(hostname, newIPs, zoneCache) {
   }
 
   // Fetch the existing records of the types we have a new IP for
-  let records
+  const types = ['A', 'AAAA'].filter(type => newIPs[type] !== null)
+  let lists
   try {
-    const types = ['A', 'AAAA'].filter(type => newIPs[type] !== null)
-    const lists = await Promise.all(
+    lists = await Promise.all(
       types.map(type => cf('zones/' + zoneID + '/dns_records', { query: { name: hostname, type } }))
     )
-    records = lists.flat()
   } catch (err) {
     console.log('Error fetching records: ' + err.message)
     // Return internal error on cfAPI error
     return { status: '911', messages: [], errors: ['Error fetching records for ' + hostname + ': ' + err.message] }
   }
 
-  if (records.length === 0) {
-    // No A/AAAA record matching the provided IP type(s) exists for this host.
-    // Records are never created, so this is an error.
-    return {
-      status: 'nohost',
-      messages: [],
-      errors: ['No A/AAAA record found for ' + hostname + ' matching the provided IP(s): ' + newIPs.ipList],
+  // Update existing records and create missing ones, all in parallel, but report in record order
+  const outcomes = await Promise.all(types.flatMap((type, i) => {
+    const newIP = newIPs[type]
+    const label = type + ' record ' + hostname
+    if (lists[i].length === 0) {
+      // Create the record, TTL is automatic and the record is not proxied
+      return [cf('zones/' + zoneID + '/dns_records', {
+        method: 'POST',
+        body: { type, name: hostname, content: newIP, ttl: 1, proxied: false, comment: recordComment() },
+      }).then(
+        () => ({ good: true, message: label + ' created with: ' + newIP }),
+        err => {
+          console.log('Error creating ' + label + ': ' + err.message)
+          return { error: 'Error creating ' + type + ' ' + hostname + ': ' + err.message }
+        },
+      )]
     }
-  }
-
-  // Update all records in parallel, but report in record order
-  const outcomes = await Promise.all(records.map(async record => {
-    const label = record.type + ' record ' + record.name
-    const newIP = newIPs[record.type]
-    if (record.content === newIP) {
-      return { nochg: true, message: label + ' is up to date since ' + record.modified_on }
-    }
-    try {
-      await cf('zones/' + zoneID + '/dns_records/' + record.id, {
-        method: 'PATCH',
-        body: { content: newIP },
-      })
-      return { good: true, message: label + ' updated with: ' + newIP }
-    } catch (err) {
-      console.log('Error updating ' + label + ': ' + err.message)
-      return { error: 'Error updating ' + record.type + ' ' + record.name + ': ' + err.message }
-    }
+    return lists[i].map(async record => {
+      if (record.content === newIP) {
+        return { nochg: true, message: label + ' is up to date since ' + record.modified_on }
+      }
+      try {
+        await cf('zones/' + zoneID + '/dns_records/' + record.id, {
+          method: 'PATCH',
+          body: { content: newIP, comment: recordComment() },
+        })
+        return { good: true, message: label + ' updated with: ' + newIP }
+      } catch (err) {
+        console.log('Error updating ' + label + ': ' + err.message)
+        return { error: 'Error updating ' + type + ' ' + hostname + ': ' + err.message }
+      }
+    })
   }))
 
   const messages = outcomes.filter(o => o.message).map(o => o.message)
