@@ -11,6 +11,14 @@ const MAX_HOSTNAMES = 20
 const FQDN_REGEX = /(?=^.{4,253}$)(^((?!-)[a-zA-Z0-9-]{0,62}[a-zA-Z0-9]\.)+[a-zA-Z]{2,63}$)/;
 
 /**
+ * Cloudflare API access of one request.
+ * @typedef {Object} Api
+ * @property {string} token Cloudflare API token
+ * @property {boolean} passThrough True when the token is the password sent by the client
+ * @property {Object<string, Promise<string>>} zones Zone IDs by zone name, cached per request
+ */
+
+/**
  * Comment stored on records changed by this Worker (limited to 100 characters on the Free plan).
  * @returns {string}
  */
@@ -84,7 +92,17 @@ async function handleRequest(request) {
   }
   // Throws exception when authorization fails.
   const { user, pass } = basicAuthentication(request)
-  await verifyCredentials(user, pass)
+  // With a CF_API_TOKEN the client logs in with USERNAME/PASSWORD. Without one, the password the client
+  // sends is the Cloudflare API token itself, and the Cloudflare API rejects it if it is not valid.
+  const passThrough = !env.CF_API_TOKEN
+  if (passThrough) {
+    if (!pass) {
+      throw new HttpError(401, 'Unauthorized', 'Invalid API token.')
+    }
+  } else {
+    await verifyCredentials(user, pass)
+  }
+  const api = { token: passThrough ? pass : env.CF_API_TOKEN, passThrough, zones: {} }
 
   // Any path is an update request. Clients use /nic/update (legacy) or /v3/update.
   const hostnames = url.searchParams.get('hostname')
@@ -102,11 +120,9 @@ async function handleRequest(request) {
   const newIPs = parseNewIPs(url, request.headers)
   console.log('New IPv4: ' + newIPs.A + ', New IPv6: ' + newIPs.AAAA)
 
-  // Zone lookups are cached here (by zone name) to speed up updates for multiple records in the same zone
-  const zoneCache = {}
   // Hosts are updated in parallel, results stay in order of appearance in the hostname parameter
   const results = await Promise.all(
-    hostList.map(hostname => updateHost(hostname, newIPs, zoneCache))
+    hostList.map(hostname => updateHost(hostname, newIPs, api))
   )
 
   if (jsonResponse) {
@@ -129,10 +145,10 @@ async function handleRequest(request) {
  * If we just encounter noops for a host, the status is "nochg".
  * @param {string} hostname
  * @param {{A: ?string, AAAA: ?string, ipList: string}} newIPs
- * @param {Object<string, Promise<string>>} zoneCache
+ * @param {Api} api
  * @returns {Promise<{status: string, messages: string[], errors: string[]}>}
  */
-async function updateHost(hostname, newIPs, zoneCache) {
+async function updateHost(hostname, newIPs, api) {
   if (!FQDN_REGEX.test(hostname)) {
     return { status: 'notfqdn', messages: [], errors: ['Hostname is not a valid FQDN: ' + hostname] }
   }
@@ -140,8 +156,9 @@ async function updateHost(hostname, newIPs, zoneCache) {
 
   let zoneID
   try {
-    zoneID = await findZoneID(hostname, zoneCache)
+    zoneID = await findZoneID(hostname, api)
   } catch (err) {
+    rejectInvalidToken(err, api)
     console.log('Error fetching zoneID: ' + err.message)
     // Return nohost if zone not found
     return { status: 'nohost', messages: [], errors: ['Error fetching zone for ' + hostname + ': ' + err.message] }
@@ -152,9 +169,10 @@ async function updateHost(hostname, newIPs, zoneCache) {
   let lists
   try {
     lists = await Promise.all(
-      types.map(type => cf('zones/' + zoneID + '/dns_records', { query: { name: hostname, type } }))
+      types.map(type => cf('zones/' + zoneID + '/dns_records', { token: api.token, query: { name: hostname, type } }))
     )
   } catch (err) {
+    rejectInvalidToken(err, api)
     console.log('Error fetching records: ' + err.message)
     // Return internal error on cfAPI error
     return { status: '911', messages: [], errors: ['Error fetching records for ' + hostname + ': ' + err.message] }
@@ -167,11 +185,13 @@ async function updateHost(hostname, newIPs, zoneCache) {
     if (lists[i].length === 0) {
       // Create the record, TTL is automatic and the record is not proxied
       return [cf('zones/' + zoneID + '/dns_records', {
+        token: api.token,
         method: 'POST',
         body: { type, name: hostname, content: newIP, ttl: 1, proxied: false, comment: recordComment() },
       }).then(
         () => ({ good: true, message: label + ' created with: ' + newIP }),
         err => {
+          rejectInvalidToken(err, api)
           console.log('Error creating ' + label + ': ' + err.message)
           return { error: 'Error creating ' + type + ' ' + hostname + ': ' + err.message }
         },
@@ -183,11 +203,13 @@ async function updateHost(hostname, newIPs, zoneCache) {
       }
       try {
         await cf('zones/' + zoneID + '/dns_records/' + record.id, {
+          token: api.token,
           method: 'PATCH',
           body: { content: newIP, comment: recordComment() },
         })
         return { good: true, message: label + ' updated with: ' + newIP }
       } catch (err) {
+        rejectInvalidToken(err, api)
         console.log('Error updating ' + label + ': ' + err.message)
         return { error: 'Error updating ' + type + ' ' + hostname + ': ' + err.message }
       }
@@ -205,26 +227,25 @@ async function updateHost(hostname, newIPs, zoneCache) {
 
 /**
  * Call the Cloudflare API and return its result.
- * Authenticates with CF_API_TOKEN, or with PASSWORD when CF_API_TOKEN is not set.
  * @param {string} uri Path below the API base URL, e.g. 'zones'
- * @param {Object} [options]
+ * @param {Object} options
+ * @param {string} options.token Cloudflare API token
  * @param {Object} [options.query] Query parameters
  * @param {string} [options.method] HTTP method (default GET)
  * @param {Object} [options.body] Request body, sent as JSON
  * @returns {Promise<any>}
- * @throws {Error} with the API errors (JSON) as message
+ * @throws {Error} with the API errors (JSON) as message, authFailed is set when the token was rejected
  */
-async function cf(uri, { query, method, body } = {}) {
+async function cf(uri, { token, query, method, body }) {
   const path = CF_API_BASEURL + uri + (query ? '?' + new URLSearchParams(query) : '')
-  let result
+  let response, result
   try {
-    const response = await fetch(path, {
+    response = await fetch(path, {
       method,
       body: body && JSON.stringify(body),
       headers: {
         'content-type': 'application/json;charset=UTF-8',
-        // Without a CF_API_TOKEN the PASSWORD is used as the Cloudflare API token
-        'authorization': 'Bearer ' + (env.CF_API_TOKEN || env.PASSWORD),
+        'authorization': 'Bearer ' + token,
       },
     })
     result = await response.json()
@@ -232,30 +253,47 @@ async function cf(uri, { query, method, body } = {}) {
     throw new Error(JSON.stringify([exception.toString()]))
   }
   if (!result.success) {
-    throw new Error(JSON.stringify(result.errors))
+    const err = new Error(JSON.stringify(result.errors))
+    // 403/9109: invalid token, 400/6003: malformed token, 10000: authentication error
+    err.authFailed = response.status === 401 || response.status === 403 ||
+      result.errors.some(e => [6003, 9109, 10000].includes(e.code))
+    throw err
   }
   return result.result
 }
 
 /**
+ * When the client's password is used as the Cloudflare API token, a token rejected by Cloudflare
+ * is an authentication failure of the client. Otherwise the error is left to the caller.
+ * @param {Error} err
+ * @param {Api} api
+ * @throws {HttpError}
+ */
+function rejectInvalidToken(err, api) {
+  if (api.passThrough && err.authFailed) {
+    throw new HttpError(401, 'Unauthorized', 'Invalid API token.')
+  }
+}
+
+/**
  * Find the ID of the zone a hostname belongs to.
  * The first label is the record and the rest is the zone (ddns.example.co.uk -> example.co.uk).
- * Lookups are cached (as promises) in zoneCache.
+ * Lookups are cached (as promises) per request in api.zones.
  * @param {string} hostname
- * @param {Object<string, Promise<string>>} zoneCache
+ * @param {Api} api
  * @returns {Promise<string>}
  * @throws {Error} when the zone does not exist or the API call fails
  */
-function findZoneID(hostname, zoneCache) {
+function findZoneID(hostname, api) {
   const zoneName = hostname.substring(hostname.indexOf('.') + 1)
-  zoneCache[zoneName] ??= cf('zones', { query: { name: zoneName } }).then(zones => {
+  api.zones[zoneName] ??= cf('zones', { token: api.token, query: { name: zoneName } }).then(zones => {
     if (zones.length === 0) {
       throw new Error('Zone not found.')
     }
     // Just use the first zone found
     return zones[0].id
   })
-  return zoneCache[zoneName]
+  return api.zones[zoneName]
 }
 
 /**

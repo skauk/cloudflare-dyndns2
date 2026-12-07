@@ -18,13 +18,13 @@
   "cloudflare": {
     "bindings": {
       "USERNAME": {
-        "description": "Username your dyndns2 client (router, ddclient, ...) uses to log in."
+        "description": "Username your dyndns2 client (router, ddclient, ...) uses to log in. Not used when CF_API_TOKEN is empty."
       },
       "PASSWORD": {
-        "description": "Password your dyndns2 client (router, ddclient, ...) uses to log in. Generate a random string, e.g. with `openssl rand -hex 24`. If you leave CF_API_TOKEN empty, this is used as the Cloudflare API token instead: set it to a token with Zone / Zone / Read and Zone / DNS / Edit permissions."
+        "description": "Password your dyndns2 client (router, ddclient, ...) uses to log in. Generate a random string, e.g. with `openssl rand -hex 24`. Not used when CF_API_TOKEN is empty: the client then sends a Cloudflare API token as its password."
       },
       "CF_API_TOKEN": {
-        "description": "Optional: leave empty to use PASSWORD as the Cloudflare API token. [Create the token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=cloudflare-dyndns2) with Zone / Zone / Read and Zone / DNS / Edit permissions (already selected), then under Zone Resources limit it to the domain(s) you want to update."
+        "description": "Optional: leave empty and the password your dyndns2 client sends is used as the Cloudflare API token (no USERNAME/PASSWORD needed). [Create the token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=cloudflare-dyndns2) with Zone / Zone / Read and Zone / DNS / Edit permissions (already selected), then under Zone Resources limit it to the domain(s) you want to update."
       }
     }
   }
