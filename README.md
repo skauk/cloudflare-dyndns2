@@ -9,15 +9,15 @@ You need a Cloudflare account (free plan is fine) with a domain configured and a
 * **CF_API_TOKEN**: With _Zone_ / _Zone_ / _Read_ and _Zone_ / _DNS_ / _Edit_ permissions, scoped to the domain(s) you want to update. [Create this token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=cloudflare-dyndns2) (then narrow _Zone Resources_ to the domain(s) you want to update before creating it)
 
 ### Option 1: Deploy to Cloudflare button
-Click the button above. Cloudflare will clone the repo into your account, prompt for the secrets below and deploy it. Afterwards, edit the `USERS` variable (the usernames) under the Worker's _Settings > Variables and Secrets_ (or in `wrangler.toml` of your cloned repo). Each user needs a secret named `SECRET_<UPPERCASE USERNAME>` (the default user `me` uses `SECRET_ME`).
+Click the button above. Cloudflare will clone the repo into your account, deploy it. The form asks for the `USERNAME` (variable), `PASSWORD` and `CF_API_TOKEN` (secrets). Your dyndns2 client logs in with that username and password.
 
 ### Option 2: Wrangler
 ```bash
 npm install
-# Edit the USERS variable in wrangler.toml to match your desired username(s)
+# Edit the USERNAME variable in wrangler.toml
 npx wrangler login
-# A password per username (from USERS variable in wrangler.toml)
-npx wrangler secret put SECRET_<uppercase username>
+# The password for that user
+npx wrangler secret put PASSWORD
 # The Cloudflare API token you created
 npx wrangler secret put CF_API_TOKEN
 npm run deploy

@@ -6,7 +6,6 @@ compatibility_date = "2026-12-01"
 [observability]
 enabled = true
 
-# Usernames that may call the API.
-# Every user needs a matching secret named SECRET_<UPPERCASE USERNAME>.
+# The username for basic auth. The matching password is the PASSWORD secret.
 [vars]
-USERS = [{"username" = "me"}]
+USERNAME = "me"

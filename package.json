@@ -14,5 +14,18 @@
   "devDependencies": {
     "prettier": "^3.4.0",
     "wrangler": "^4.0.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "USERNAME": {
+        "description": "Username your dyndns2 client (router, ddclient, ...) uses to log in."
+      },
+      "PASSWORD": {
+        "description": "Password your dyndns2 client uses to log in. Generate a random string, e.g. with `openssl rand -hex 24`."
+      },
+      "CF_API_TOKEN": {
+        "description": "Cloudflare API token with Zone / Zone / Read and Zone / DNS / Edit permissions, scoped to the domain(s) you want to update."
+      }
+    }
   }
 }

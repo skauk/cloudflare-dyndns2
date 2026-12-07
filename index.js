@@ -379,7 +379,7 @@ function parseNewIPs(url, headers) {
   }
 }
 /**
- * Verifies the credentials of a user against the USERS variable and SECRET_<USERNAME> secrets.
+ * Verifies the credentials against the USERNAME variable and the PASSWORD secret.
  * Throws exception on verification failure.
  * @param {string} user
  * @param {string} pass
@@ -387,29 +387,16 @@ function parseNewIPs(url, headers) {
  * @throws {UnauthorizedException}
  */
 function verifyCredentials(user, pass, env) {
-  for (const u of env.USERS) {
-    const username = u.username;
-    if (username === user) {
-      // User found, check password
-      let password = env[`SECRET_${username.toUpperCase()}`];
-      // Reject empty or undefined passwords
-      if (!password || password === "") {
-        console.log(`User: ${username} has no or empty password configured`);
-        throw new UnauthorizedException('Invalid username/password.')
-      } else if (password !== pass) {
-        console.log(`User: ${username} failed authentication`);
-        throw new UnauthorizedException('Invalid username/password.')
-      }
-      if (password === pass) {
-        // User and password are valid
-        console.log(`User: ${username} authenticated`);
-        return;
-      }
-      throw new UnauthorizedException('Unknown authentication error.')
-    }
+  // Reject unconfigured or empty credentials
+  if (!env.USERNAME || !env.PASSWORD) {
+    console.log('USERNAME or PASSWORD is not configured')
+    throw new UnauthorizedException('Invalid username/password.')
   }
-  console.log(`User: ${user} failed authentication, no matching user found`);
-  throw new UnauthorizedException('Invalid username/password.')
+  if (user !== env.USERNAME || pass !== env.PASSWORD) {
+    console.log(`User: ${user} failed authentication`)
+    throw new UnauthorizedException('Invalid username/password.')
+  }
+  console.log(`User: ${user} authenticated`)
 }
 /**
  * Parse HTTP Basic Authorization value.
