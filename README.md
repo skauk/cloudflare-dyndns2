@@ -6,7 +6,7 @@ cloudflare-dyndns2 is a [dyndns2](https://help.dyn.com/remote-access-api/perform
 
 ## Setup
 You need a Cloudflare account (free plan is fine) with a domain configured and an [API token](https://dash.cloudflare.com/profile/api-tokens) created:
-* **CF_API_TOKEN**: With _Zone_ / _Zone_ / _Read_ and _Zone_ / _DNS_ / _Edit_ permissions, scoped to the domain(s) you want to update. [Create this token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=cloudflare-dyndns2) (then narrow _Zone Resources_ to the domain(s) you want to update before creating it)
+* **CF_API_TOKEN** (optional, see [below](#using-the-password-as-the-cloudflare-api-token)): With _Zone_ / _Zone_ / _Read_ and _Zone_ / _DNS_ / _Edit_ permissions, scoped to the domain(s) you want to update. [Create this token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=cloudflare-dyndns2) (then narrow _Zone Resources_ to the domain(s) you want to update before creating it)
 
 ### Option 1: Deploy to Cloudflare button
 Click the button above. Cloudflare will clone the repo into your account and deploy it. The form asks for `USERNAME`, `PASSWORD` and `CF_API_TOKEN`. Your dyndns2 client logs in with that username and password.
@@ -23,6 +23,12 @@ npx wrangler secret put CF_API_TOKEN
 npm run deploy
 ```
 For local development, copy `.dev.vars.example` to `.dev.vars`, fill it in and run `npm run dev`.
+
+### Using the password as the Cloudflare API token
+If `CF_API_TOKEN` is not set (or empty), the `PASSWORD` is used to authenticate to the Cloudflare API instead. In that case set `PASSWORD` to a Cloudflare API token with the permissions above, and your dyndns2 client logs in with that token as its password. This saves one secret, but note:
+* The token is stored in your client (router, ddclient, ...) as its password, so anyone who gets hold of the client configuration or the update URL gets a token that can edit DNS records in its zones. Keep the token scoped to the domain(s) you update.
+* The token is only as strong as a password: it is a long random string, but you cannot choose it freely.
+* If `CF_API_TOKEN` is set, it is always used for the Cloudflare API and `PASSWORD` is only used to log in.
 
 cloudflare-dyndns2 updates existing A/AAAA records and creates them when they are missing (automatic TTL, not proxied). Adjust the TTL or proxy setting of a record afterwards in the Cloudflare UI, updates only change its IP (and its comment). Every record that is created or changed gets the comment `Updated by cloudflare-dyndns2 at <UTC time>`, replacing any existing comment. Records that are already up to date are left untouched.
 

@@ -1,4 +1,5 @@
 # Password your dyndns2 client logs in with (the username is the USERNAME variable)
 PASSWORD=
 # Zone / Zone / Read and Zone / DNS / Edit, scoped to the domain(s) you want to update
+# (optional: when empty, PASSWORD is used as the Cloudflare API token)
 CF_API_TOKEN=

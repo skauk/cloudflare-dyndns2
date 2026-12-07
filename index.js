@@ -205,6 +205,7 @@ async function updateHost(hostname, newIPs, zoneCache) {
 
 /**
  * Call the Cloudflare API and return its result.
+ * Authenticates with CF_API_TOKEN, or with PASSWORD when CF_API_TOKEN is not set.
  * @param {string} uri Path below the API base URL, e.g. 'zones'
  * @param {Object} [options]
  * @param {Object} [options.query] Query parameters
@@ -222,7 +223,8 @@ async function cf(uri, { query, method, body } = {}) {
       body: body && JSON.stringify(body),
       headers: {
         'content-type': 'application/json;charset=UTF-8',
-        'authorization': 'Bearer ' + env.CF_API_TOKEN,
+        // Without a CF_API_TOKEN the PASSWORD is used as the Cloudflare API token
+        'authorization': 'Bearer ' + (env.CF_API_TOKEN || env.PASSWORD),
       },
     })
     result = await response.json()
