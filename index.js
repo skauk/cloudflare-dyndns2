@@ -3,10 +3,11 @@
  */
 
 const CF_API_BASEURL = 'https://api.cloudflare.com/client/v4/'
+const ZONE_NOT_FOUND = 'Zone not found.'
 
-const IPV4_REGEX = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}$/m;
-const IPV6_REGEX = /^(?:(?:[a-fA-F\d]{1,4}:){7}(?:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){6}(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){5}(?::(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,2}|:)|(?:[a-fA-F\d]{1,4}:){4}(?:(?::[a-fA-F\d]{1,4}){0,1}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,3}|:)|(?:[a-fA-F\d]{1,4}:){3}(?:(?::[a-fA-F\d]{1,4}){0,2}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,4}|:)|(?:[a-fA-F\d]{1,4}:){2}(?:(?::[a-fA-F\d]{1,4}){0,3}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,5}|:)|(?:[a-fA-F\d]{1,4}:){1}(?:(?::[a-fA-F\d]{1,4}){0,4}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,6}|:)|(?::(?:(?::[a-fA-F\d]{1,4}){0,5}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,7}|:)))(?:%[0-9a-zA-Z]{1,})?$/m;
-const FQDN_REGEX = /(?=^.{4,253}$)(^((?!-)[a-zA-Z0-9-]{0,62}[a-zA-Z0-9]\.)+[a-zA-Z]{2,63}$)/m;
+const IPV4_REGEX = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}$/;
+const IPV6_REGEX = /^(?:(?:[a-fA-F\d]{1,4}:){7}(?:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){6}(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){5}(?::(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,2}|:)|(?:[a-fA-F\d]{1,4}:){4}(?:(?::[a-fA-F\d]{1,4}){0,1}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,3}|:)|(?:[a-fA-F\d]{1,4}:){3}(?:(?::[a-fA-F\d]{1,4}){0,2}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,4}|:)|(?:[a-fA-F\d]{1,4}:){2}(?:(?::[a-fA-F\d]{1,4}){0,3}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,5}|:)|(?:[a-fA-F\d]{1,4}:){1}(?:(?::[a-fA-F\d]{1,4}){0,4}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,6}|:)|(?::(?:(?::[a-fA-F\d]{1,4}){0,5}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,7}|:)))(?:%[0-9a-zA-Z]{1,})?$/;
+const FQDN_REGEX = /(?=^.{4,253}$)(^((?!-)[a-zA-Z0-9-]{0,62}[a-zA-Z0-9]\.)+[a-zA-Z]{2,63}$)/;
 
 /**
  * Receives a HTTP request and replies with a response.
@@ -43,7 +44,7 @@ async function handleRequest(request, env) {
   if (request.headers.has('Authorization')) {
     // Throws exception when authorization fails.
     const { user, pass } = basicAuthentication(request)
-    verifyCredentials(user, pass, env)
+    await verifyCredentials(user, pass, env)
   } else {
     // Not authenticated.
     if (jsonResponse) {
@@ -87,7 +88,7 @@ async function handleRequest(request, env) {
       console.log('New IPv4: ' + newIPs['A'])
       console.log('New IPv6: ' + newIPs['AAAA'])
 
-      // zoneID's will be cached here to speed up updates for multiple records in the same zone
+      // zoneID's will be cached here (by zone name) to speed up updates for multiple records in the same zone
       let knownZones = {}
       // Speaking messages with some additional context, returned when json param is set
       let jsonMessages = []
@@ -100,22 +101,14 @@ async function handleRequest(request, env) {
           jsonErrors.push('Hostname is not a valid FQDN: ' + hostname)
           continue
         }
-        const zoneName = zoneFromFQDN(hostname)
-        console.log('Update for host ' + hostname + ' in zone ' + zoneName)
-
-        var zoneID = knownZones[zoneName]
-        if (typeof (zoneID) === 'undefined') {
-          // Fetch the ID of the from CF API
-          console.log("Fetching zone")
-          var { success, error, zoneID } = await getZoneID(zoneName, env)
-          if (!success) {
-            console.log('Error fetching zoneID: ' + error)
-            // Return nohost if zone not found
-            txtMessages.push('nohost')
-            jsonErrors.push('Error fetching zone for ' + hostname + ': ' + error)
-            continue
-          }
-          knownZones[zoneName] = zoneID
+        // Find the zone this host belongs to (the zone is not necessarily the last two labels, e.g. example.co.uk)
+        var { success, error, zoneID } = await findZoneID(hostname, knownZones, env)
+        if (!success) {
+          console.log('Error fetching zoneID: ' + error)
+          // Return nohost if zone not found
+          txtMessages.push('nohost')
+          jsonErrors.push('Error fetching zone for ' + hostname + ': ' + error)
+          continue
         }
         console.log('ZoneID: ' + zoneID)
 
@@ -249,7 +242,7 @@ async function patchRecord(record, zoneID, newIP, env) {
  * @returns {{success: boolean, error: string, records: Array}}
  */
 async function getRecords(zoneID, recordName, env) {
-  const results = await cfAPI('zones/' + zoneID + '/dns_records?name=' + recordName, env.CF_API_TOKEN)
+  const results = await cfAPI('zones/' + zoneID + '/dns_records?' + new URLSearchParams({ name: recordName }), env.CF_API_TOKEN)
   if (!results.success) {
     return {
       success: results.success,
@@ -270,7 +263,7 @@ async function getRecords(zoneID, recordName, env) {
  * @returns {{success: boolean, error: string, zoneID: string}}
  */
 async function getZoneID(zoneName, env) {
-  const results = await cfAPI('zones?name=' + zoneName, env.CF_API_TOKEN)
+  const results = await cfAPI('zones?' + new URLSearchParams({ name: zoneName }), env.CF_API_TOKEN)
   if (!results.success) {
     return {
       success: results.success,
@@ -281,7 +274,7 @@ async function getZoneID(zoneName, env) {
   if ((results.result).length == 0) {
     return {
       success: false,
-      error: 'Zone not found.',
+      error: ZONE_NOT_FOUND,
       zoneID: '',
     }
   }
@@ -307,8 +300,7 @@ async function cfAPI(url, apiKey, init = {}) {
   }
   try {
     const response = await fetch(_url, init)
-    const result = await response.json()
-    return result
+    return await response.json()
   } catch (exception) {
     return {
       result: null,
@@ -319,13 +311,33 @@ async function cfAPI(url, apiKey, init = {}) {
   }
 }
 /**
- * Get the zone from a hostname (foo.bar of some.foo.bar)
+ * Find the ID of the zone a hostname belongs to.
+ * Tries the hostname itself and then each parent domain (longest first, at least two labels),
+ * so zones like example.co.uk work. Found zones are cached in knownZones.
  * @param {string} hostname
- * @returns {string}
- * @throws {InternalServerErrorException}
+ * @param {Object<string, string>} knownZones
+ * @param {Object} env
+ * @returns {Promise<{success: boolean, error: string, zoneID: string}>}
  */
-function zoneFromFQDN(hostname) {
-  return hostname.substring(hostname.lastIndexOf('.', hostname.lastIndexOf('.') - 1) + 1, hostname.length)
+async function findZoneID(hostname, knownZones, env) {
+  const labels = hostname.split('.')
+  for (let i = 0; i <= labels.length - 2; i++) {
+    const zoneName = labels.slice(i).join('.')
+    if (typeof knownZones[zoneName] !== 'undefined') {
+      return { success: true, error: '', zoneID: knownZones[zoneName] }
+    }
+    console.log('Fetching zone ' + zoneName)
+    const { success, error, zoneID } = await getZoneID(zoneName, env)
+    if (success) {
+      knownZones[zoneName] = zoneID
+      return { success, error, zoneID }
+    }
+    // Stop on API errors, only keep going when the zone simply does not exist
+    if (error !== ZONE_NOT_FOUND) {
+      return { success, error, zoneID }
+    }
+  }
+  return { success: false, error: ZONE_NOT_FOUND, zoneID: '' }
 }
 /**
  * Parse the desired new IPv4 and/or IPv6 IP.
@@ -379,6 +391,21 @@ function parseNewIPs(url, headers) {
   }
 }
 /**
+ * Constant-time string comparison (both values are hashed first so the length does not leak).
+ * @param {string} a
+ * @param {string} b
+ * @returns {Promise<boolean>}
+ */
+async function safeEqual(a, b) {
+  const encoder = new TextEncoder()
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(a)),
+    crypto.subtle.digest('SHA-256', encoder.encode(b)),
+  ])
+  return crypto.subtle.timingSafeEqual(hashA, hashB)
+}
+
+/**
  * Verifies the credentials against the USERNAME variable and the PASSWORD secret.
  * Throws exception on verification failure.
  * @param {string} user
@@ -386,13 +413,16 @@ function parseNewIPs(url, headers) {
  * @param {Object} env
  * @throws {UnauthorizedException}
  */
-function verifyCredentials(user, pass, env) {
+async function verifyCredentials(user, pass, env) {
   // Reject unconfigured or empty credentials
   if (!env.USERNAME || !env.PASSWORD) {
     console.log('USERNAME or PASSWORD is not configured')
     throw new UnauthorizedException('Invalid username/password.')
   }
-  if (user !== env.USERNAME || pass !== env.PASSWORD) {
+  // Always compare both values so timing does not reveal which one was wrong
+  const userOK = await safeEqual(user, env.USERNAME)
+  const passOK = await safeEqual(pass, env.PASSWORD)
+  if (!userOK || !passOK) {
     console.log(`User: ${user} failed authentication`)
     throw new UnauthorizedException('Invalid username/password.')
   }
