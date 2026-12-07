@@ -387,13 +387,6 @@ function parseNewIPs(url, headers) {
  * @returns {Array<string>}
  */
 function verifyCredentials(user, pass) {
-  // Backwards compatibility for old users
-  if (BASIC_USER === user && BASIC_PASS === pass) {
-    console.log(`User: ${user} authenticated using legacy credentials`);
-    return ['home.pandaschinken.xyz', 'homev4.pandaschinken.xyz'];
-  }
-
-  console.log('Legacy credentials not used, checking against USERS variable');
   for (const u of USERS) {
     const username = u.username;
     const hosts = u.hosts;

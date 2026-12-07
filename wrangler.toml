@@ -1,0 +1,12 @@
+name = "cloudflare-dyndns2"
+main = "index.js"
+workers_dev = true
+compatibility_date = "2026-12-01"
+
+[observability]
+enabled = true
+
+# Edit the usernames and the hostnames (FQDNs) each user may update.
+# Every user needs a matching secret named SECRET_<UPPERCASE USERNAME>.
+[vars]
+USERS = [{"username" = "me", "hosts" = ["my.host.com", "theother.host.com"]}]

@@ -1,5 +1,7 @@
 # cloudflare-dyndns2
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/skauk/cloudflare-dyndns2)
+
 cloudflare-dyndns2 is a [dyndns2](https://help.dyn.com/remote-access-api/perform-update/) API compatible server you can use in Cloudflare workers to update A/AAAA records with generic dyndns2 clients like [ddclient](https://github.com/ddclient/ddclient), [python-dyndnsc](https://github.com/infothrill/python-dyndnsc) and many others (like your consumer router, potentially).
 
 ## Setup
@@ -7,26 +9,22 @@ You need a Cloudflare account (free plan is fine) with a domain configured and t
 * **CF_ZONE_API_TOKEN**: With _Zone_ / _Zone_ / _Read_ permissions, scoped to all your zones.
 * **CF_DNS_API_TOKEN**: With _Zone_ / _DNS_ / _Edit_ permissions, scoped to the domain you want to update.
 
-To set up cloudflare-dyndns2, follow the [Cloudflare Workers: Get started guide](https://developers.cloudflare.com/workers/get-started/guide) until you have a logged in [wrangler](https://developers.cloudflare.com/workers/tooling/wrangler) config.
+### Option 1: Deploy to Cloudflare button
+Click the button above. Cloudflare will clone the repo into your account, prompt for the three secrets below and deploy it. Afterwards, edit the `USERS` variable (usernames and allowed hosts/FQDNs) under the Worker's _Settings > Variables and Secrets_ (or in `wrangler.toml` of your cloned repo). Each user needs a secret named `SECRET_<UPPERCASE USERNAME>` (the default user `me` uses `SECRET_ME`).
 
-* Run `wrangler whoami` to get your _Account ID_
-* Copy `wrangler.toml.tmpl` to `wrangler.toml`
-* Add your _Account ID_ to `wrangler.toml`
-* Update the `USERS` variable in `wrangler.toml` to match your desired username(s) and the allowed hosts/FQDNs
-
-Now add the tree required secrets using `wrangler`:
+### Option 2: Wrangler
 ```bash
+npm install
+# Edit the USERS variable in wrangler.toml to match your desired username(s) and allowed hosts/FQDNs
+npx wrangler login
 # A password per username (from USERS variable in wrangler.toml)
-wrangler secret put SECRET_<uppercase username>
+npx wrangler secret put SECRET_<uppercase username>
 # The Cloudflare API tokens you created
-wrangler secret put CF_ZONE_API_TOKEN
-wrangler secret put CF_DNS_API_TOKEN
+npx wrangler secret put CF_ZONE_API_TOKEN
+npx wrangler secret put CF_DNS_API_TOKEN
+npm run deploy
 ```
-
-After that you can publish the code by calling:
-```bash
-wrangler publish
-```
+For local development, copy `.dev.vars.example` to `.dev.vars`, fill it in and run `npm run dev`.
 
 You now need to create the A/AAAA records you want to update with your desired settings via the Cloudflare UI (or API). cloudflare-dyndns2 will only update existing records and won't create new ones.
 
