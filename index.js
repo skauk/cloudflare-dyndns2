@@ -229,7 +229,7 @@ async function patchRecord(record, zoneID, newIP, env) {
       content: newIP,
     }),
   }
-  const result = await cfAPI('zones/' + zoneID + '/dns_records/' + record.id, env.CF_DNS_API_TOKEN, init)
+  const result = await cfAPI('zones/' + zoneID + '/dns_records/' + record.id, env.CF_API_TOKEN, init)
   if (!result.success) {
     return {
       success: result.success,
@@ -249,7 +249,7 @@ async function patchRecord(record, zoneID, newIP, env) {
  * @returns {{success: boolean, error: string, records: Array}}
  */
 async function getRecords(zoneID, recordName, env) {
-  const results = await cfAPI('zones/' + zoneID + '/dns_records?name=' + recordName, env.CF_DNS_API_TOKEN)
+  const results = await cfAPI('zones/' + zoneID + '/dns_records?name=' + recordName, env.CF_API_TOKEN)
   if (!results.success) {
     return {
       success: results.success,
@@ -270,7 +270,7 @@ async function getRecords(zoneID, recordName, env) {
  * @returns {{success: boolean, error: string, zoneID: string}}
  */
 async function getZoneID(zoneName, env) {
-  const results = await cfAPI('zones?name=' + zoneName, env.CF_ZONE_API_TOKEN)
+  const results = await cfAPI('zones?name=' + zoneName, env.CF_API_TOKEN)
   if (!results.success) {
     return {
       success: results.success,

@@ -1,6 +1,4 @@
 # Password for user "me" (SECRET_<UPPERCASE USERNAME> for every user in USERS)
 SECRET_ME=
-# Zone / Zone / Read, scoped to all your zones
-CF_ZONE_API_TOKEN=
-# Zone / DNS / Edit, scoped to the domain(s) you want to update
-CF_DNS_API_TOKEN=
+# Zone / Zone / Read and Zone / DNS / Edit, scoped to the domain(s) you want to update
+CF_API_TOKEN=

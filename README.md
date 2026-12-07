@@ -5,12 +5,11 @@
 cloudflare-dyndns2 is a [dyndns2](https://help.dyn.com/remote-access-api/perform-update/) API compatible server you can use in Cloudflare workers to update A/AAAA records with generic dyndns2 clients like [ddclient](https://github.com/ddclient/ddclient), [python-dyndnsc](https://github.com/infothrill/python-dyndnsc) and many others (like your consumer router, potentially).
 
 ## Setup
-You need a Cloudflare account (free plan is fine) with a domain configured and two [API tokens](https://dash.cloudflare.com/profile/api-tokens) created:
-* **CF_ZONE_API_TOKEN**: With _Zone_ / _Zone_ / _Read_ permissions, scoped to all your zones.
-* **CF_DNS_API_TOKEN**: With _Zone_ / _DNS_ / _Edit_ permissions, scoped to the domain you want to update.
+You need a Cloudflare account (free plan is fine) with a domain configured and an [API token](https://dash.cloudflare.com/profile/api-tokens) created:
+* **CF_API_TOKEN**: With _Zone_ / _Zone_ / _Read_ and _Zone_ / _DNS_ / _Edit_ permissions, scoped to the domain(s) you want to update. [Create this token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=cloudflare-dyndns2) (then narrow _Zone Resources_ to the domain(s) you want to update before creating it)
 
 ### Option 1: Deploy to Cloudflare button
-Click the button above. Cloudflare will clone the repo into your account, prompt for the three secrets below and deploy it. Afterwards, edit the `USERS` variable (the usernames) under the Worker's _Settings > Variables and Secrets_ (or in `wrangler.toml` of your cloned repo). Each user needs a secret named `SECRET_<UPPERCASE USERNAME>` (the default user `me` uses `SECRET_ME`).
+Click the button above. Cloudflare will clone the repo into your account, prompt for the secrets below and deploy it. Afterwards, edit the `USERS` variable (the usernames) under the Worker's _Settings > Variables and Secrets_ (or in `wrangler.toml` of your cloned repo). Each user needs a secret named `SECRET_<UPPERCASE USERNAME>` (the default user `me` uses `SECRET_ME`).
 
 ### Option 2: Wrangler
 ```bash
@@ -19,9 +18,8 @@ npm install
 npx wrangler login
 # A password per username (from USERS variable in wrangler.toml)
 npx wrangler secret put SECRET_<uppercase username>
-# The Cloudflare API tokens you created
-npx wrangler secret put CF_ZONE_API_TOKEN
-npx wrangler secret put CF_DNS_API_TOKEN
+# The Cloudflare API token you created
+npx wrangler secret put CF_API_TOKEN
 npm run deploy
 ```
 For local development, copy `.dev.vars.example` to `.dev.vars`, fill it in and run `npm run dev`.
