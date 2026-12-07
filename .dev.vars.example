@@ -1,4 +1,6 @@
-# Password for the basic auth user (the username is the USERNAME variable in wrangler.toml)
-PASSWORD=
 # Zone / Zone / Read and Zone / DNS / Edit, scoped to the domain(s) you want to update
 CF_API_TOKEN=
+# Username your dyndns2 client logs in with
+USERNAME=me
+# Password your dyndns2 client logs in with
+PASSWORD=
